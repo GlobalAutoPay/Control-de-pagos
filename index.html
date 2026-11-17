@@ -70,7 +70,7 @@
             estimationPeriod: 'dia', 
             saveStatus: null, 
             resumenTab: 'todos', 
-            tabOrder: ['dashboard', 'suppliers', 'memberships', 'users', 'tools', 'calculator', 'sales', 'telegram', 'toolrent', 'loggen', 'settings'],
+            tabOrder: ['dashboard', 'memberships', 'users', 'tools', 'calculator', 'sales', 'telegram', 'toolrent', 'loggen', 'settings'],
 
             logGenState: {
                 brand: 'Xiaomi',
@@ -150,7 +150,8 @@
                 initialInvestment: 0,
                 profitReinvested: 0,
                 products: [],
-                history: []
+                history: [],
+                defaultSupplierId: '' // Nuevo estado para proveedor por defecto
             },
 
             clients: [
@@ -223,6 +224,10 @@
                         });
                     }
                     if (!state.telegramViewModal) state.telegramViewModal = { show: false, methodId: null };
+
+                    if (state.tabOrder.includes('suppliers')) {
+                        state.tabOrder = state.tabOrder.filter(t => t !== 'suppliers');
+                    }
 
                     if (!state.tabOrder.includes('toolrent')) {
                         const tgIndex = state.tabOrder.indexOf('telegram');
@@ -1462,6 +1467,15 @@
             }
         };
 
+        App.updateSalesProduct = (id, field, value) => {
+            const product = state.salesData.products.find(p => p.id === id);
+            if (product) {
+                product[field] = parseFloat(value) || 0;
+                saveLocalDatabase();
+                render();
+            }
+        };
+
         App.deleteSalesProduct = (id) => { state.salesData.products = state.salesData.products.filter(p => p.id !== id); render(); };
 
         App.updateSaleHistory = (id, field, value) => {
@@ -1508,6 +1522,29 @@
                     state.paymentSheets[state.activeDate] = sheet;
                 }
                 
+                // Lógica de Deuda a Proveedores
+                if (state.salesData.defaultSupplierId) {
+                    const supId = parseInt(state.salesData.defaultSupplierId);
+                    const supplier = state.suppliers.find(s => s.id === supId);
+                    let supSheet = state.supplierSheets[state.activeDate];
+                    if (!supSheet) supSheet = getEmptyRows();
+                    
+                    let emptyRowIndexSup = supSheet.findIndex(r => !r.targetId && !r.trabajo && (!r.precio || r.precio === ''));
+                    if (emptyRowIndexSup === -1) {
+                        supSheet.push(getEmptyRows()[0]);
+                        emptyRowIndexSup = supSheet.length - 1;
+                    }
+                    
+                    supSheet[emptyRowIndexSup].targetId = supId.toString();
+                    supSheet[emptyRowIndexSup].trabajo = product.name + " (Costo)";
+                    supSheet[emptyRowIndexSup].precio = product.cost.toString();
+                    supSheet[emptyRowIndexSup].metodo = supplier ? supplier.currency : 'cop';
+                    supSheet[emptyRowIndexSup].pagado = 'no';
+                    
+                    state.supplierSheets[state.activeDate] = supSheet;
+                    App.calculateDebts(); 
+                }
+
                 if(clientSelect) clientSelect.value = '';
                 render();
             }
@@ -1772,7 +1809,6 @@
         function renderSidebar() {
             const navItems = [
                 { id: 'dashboard', icon: 'layout-grid', tooltip: 'Dashboard (Ingresos)' },
-                { id: 'suppliers', icon: 'building-2', tooltip: 'Proveedores (Egresos)' },
                 { id: 'memberships', icon: 'credit-card', tooltip: 'Membresías' },
                 { id: 'users', icon: 'users', tooltip: 'Directorio' },
                 { id: 'tools', icon: 'key', tooltip: 'Herramientas & Keys' },
@@ -1825,7 +1861,7 @@
         function renderMobileNav() {
             return `<nav class="lg:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 flex justify-around p-2 z-50 shadow-[0_-4px_15px_rgba(0,0,0,0.05)] pb-[env(safe-area-inset-bottom)] overflow-x-auto">
                 ${state.tabOrder.slice(0, 6).map(id => {
-                    const icons = { dashboard:'layout-grid', suppliers:'building-2', memberships:'credit-card', users:'users', tools:'key', calculator:'calculator', sales:'shopping-bag', telegram:'send', toolrent:'clock', loggen:'terminal', settings:'settings' };
+                    const icons = { dashboard:'layout-grid', memberships:'credit-card', users:'users', tools:'key', calculator:'calculator', sales:'shopping-bag', telegram:'send', toolrent:'clock', loggen:'terminal', settings:'settings' };
                     return `<button onclick="App.setActiveTab('${id}')" class="p-2 mx-1 rounded-xl flex items-center justify-center flex-shrink-0 ${state.activeTab === id ? 'text-red-600 bg-red-50' : 'text-gray-400'}"><i data-lucide="${icons[id]}" class="w-5 h-5"></i></button>`;
                 }).join('')}
             </nav>`;
@@ -1833,7 +1869,6 @@
 
         function renderContent() {
              if(state.activeTab === 'dashboard') return renderDashboard();
-             if(state.activeTab === 'suppliers') return renderSuppliers();
              if(state.activeTab === 'memberships') return renderMemberships();
              if(state.activeTab === 'users') return renderUsers();
              if(state.activeTab === 'tools') return renderTools();
@@ -2089,120 +2124,6 @@
                     </div>
                 </div>
 
-            </div>`;
-        }
-
-        function renderSuppliers() {
-            const currentStats = App.getCurrentStats('suppliers');
-            const globalDebt = App.getGlobalDebt('proveedor');
-            
-            const formatD = (dateStr) => {
-                const opts = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
-                return new Intl.DateTimeFormat('es-ES', opts).format(new Date(dateStr + 'T00:00:00'));
-            };
-
-            const sortedProducts = [...state.salesData.products].sort((a,b) => a.name.localeCompare(b.name));
-
-            return `
-            <div class="flex flex-col gap-4 px-2 sm:px-0">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-shrink-0">
-                    <div class="bg-white rounded-xl p-3 shadow-sm border border-gray-100 flex flex-col justify-between">
-                        <div class="flex justify-between items-center text-gray-400 mb-1"><span class="text-[9px] font-black uppercase tracking-widest">Egresos Hoy</span><i data-lucide="arrow-down-right" class="w-3 h-3 text-red-500"></i></div>
-                        <span class="text-lg font-black text-gray-900">$${App.formatCurrency(currentStats.cobrados.total)}</span>
-                        <div class="mt-1 pt-1 border-t border-gray-50 flex flex-col gap-0.5 text-[8px] font-bold"><div class="flex justify-between text-gray-400"><span>COP:</span><span class="text-gray-900">$${App.formatCurrency(currentStats.cobrados.cop, 'cop')}</span></div><div class="flex justify-between text-gray-400"><span>USDT:</span><span class="text-gray-900">$${App.formatCurrency(currentStats.cobrados.usdt)}</span></div><div class="flex justify-between text-gray-400"><span>MXN:</span><span class="text-gray-900">$${App.formatCurrency(currentStats.cobrados.mxn)}</span></div></div>
-                    </div>
-                    
-                    <div class="bg-gray-900 rounded-xl p-3 shadow-md border border-gray-800 flex flex-col justify-between text-white">
-                        <div class="flex justify-between items-center text-gray-400 mb-1"><span class="text-[9px] font-black uppercase tracking-widest">Deuda a Proveedores</span><i data-lucide="alert-circle" class="w-3 h-3 text-red-400"></i></div>
-                        <span class="text-lg font-black text-red-400">$${App.formatCurrency(globalDebt.totalConvertido)}</span>
-                        <div class="mt-1 pt-1 border-t border-gray-800 flex flex-col gap-0.5 text-[8px] font-bold">
-                            <div class="flex justify-between text-gray-400"><span>COP:</span><span class="text-white">$${App.formatCurrency(globalDebt.cop, 'cop')}</span></div>
-                            <div class="flex justify-between text-gray-400"><span>USDT:</span><span class="text-white">$${App.formatCurrency(globalDebt.usdt)}</span></div>
-                            <div class="flex justify-between text-gray-400"><span>MXN:</span><span class="text-white">$${App.formatCurrency(globalDebt.mxn)}</span></div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-2 flex items-center justify-between w-full max-w-sm mx-auto">
-                   <button onclick="App.changeDate(-1)" class="p-1.5 hover:bg-gray-50 rounded-lg transition-colors"><i data-lucide="chevron-left" class="w-4 h-4 text-gray-500"></i></button>
-                   <div class="flex flex-col items-center">
-                      <span class="text-xs font-bold text-gray-900 capitalize">${formatD(state.activeDate)}</span>
-                      ${state.activeDate === new Date().toISOString().split('T')[0] ? '<span class="text-[8px] font-black uppercase text-red-500 tracking-widest">Hoy</span>' : ''}
-                   </div>
-                   <button onclick="App.changeDate(1)" class="p-1.5 hover:bg-gray-50 rounded-lg transition-colors"><i data-lucide="chevron-right" class="w-4 h-4 text-gray-500"></i></button>
-                </div>
-
-                <div class="flex-1 bg-white rounded-xl shadow-sm border border-gray-100 flex flex-col overflow-hidden min-h-[400px]">
-                    <div class="bg-gray-50/80 border-b border-gray-100 p-3 flex justify-between items-center px-4">
-                      <h2 class="text-[10px] font-black text-gray-800 tracking-wide uppercase flex items-center gap-2"><i data-lucide="building-2" class="w-3.5 h-3.5"></i> Hoja de Trabajo: Egresos</h2>
-                    </div>
-                    <div class="flex-1 overflow-auto custom-scrollbar">
-                        <table class="w-full text-left border-collapse min-w-[900px] lg:min-w-full">
-                            <thead class="bg-white sticky top-0 z-10 shadow-sm">
-                                <tr>
-                                    <th class="p-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider w-16 text-center border-b border-gray-100">Cant.</th>
-                                    <th class="p-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider w-40 border-b border-gray-100">Proveedor</th>
-                                    <th class="p-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider border-b border-gray-100">Concepto</th>
-                                    <th class="p-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider w-32 border-b border-gray-100 text-right">Monto</th>
-                                    <th class="p-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider w-24 border-b border-gray-100 text-center">Pagado</th>
-                                    <th class="p-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider w-32 border-b border-gray-100 text-center">Método</th>
-                                    <th class="p-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider w-12 border-b border-gray-100 text-center"></th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-gray-50">
-                                ${(state.supplierSheets[state.activeDate] || getEmptyRows()).map((row, index) => `
-                                <tr class="hover:bg-gray-50/50 transition-colors">
-                                    <td class="p-2 text-center">
-                                        <input type="number" min="1" value="${row.cant}" oninput="App.updateRow('suppliers', ${index}, 'cant', this.value)" class="w-12 bg-gray-50 border border-gray-200 text-gray-700 text-xs rounded-lg text-center p-1.5 outline-none font-bold mx-auto block focus:border-red-400 transition-colors">
-                                    </td>
-                                    <td class="p-2">
-                                        <select id="sup-target-${index}" onchange="App.updateRow('suppliers', ${index}, 'targetId', this.value)" class="w-full bg-gray-50 border border-gray-200 text-gray-700 text-xs rounded-lg focus:ring-1 focus:ring-red-400 block p-1.5 outline-none font-medium">
-                                            <option value="">Seleccionar...</option>
-                                            ${state.suppliers.map(s => `<option value="${s.id}" ${row.targetId == s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
-                                        </select>
-                                    </td>
-                                    <td class="p-2">
-                                        <select id="sup-trabajo-${index}" onchange="App.updateRow('suppliers', ${index}, 'trabajo', this.value)" class="w-full bg-gray-50 border border-gray-200 text-gray-700 text-xs rounded-lg focus:ring-1 focus:ring-red-400 block p-1.5 outline-none font-medium">
-                                            <option value="">Seleccionar Concepto...</option>
-                                            ${sortedProducts.map(p => `<option value="${p.name}" ${row.trabajo === p.name ? 'selected' : ''}>${p.name}</option>`).join('')}
-                                        </select>
-                                    </td>
-                                    <td class="p-2">
-                                        <div class="flex items-center bg-gray-50 border border-gray-200 rounded-lg px-2 focus-within:border-red-400 focus-within:bg-white transition-all">
-                                            <span class="text-gray-400 font-bold text-xs">$</span>
-                                            <input id="sup-precio-${index}" type="text" value="${App.formatInputValue(row.precio, row.metodo || 'cop')}" oninput="App.updateRow('suppliers', ${index}, 'precio', this.value)" class="w-full bg-transparent outline-none text-right text-xs font-bold py-1.5 text-gray-800 ml-1" placeholder="0"/>
-                                        </div>
-                                    </td>
-                                    <td class="p-2">
-                                        <div class="flex bg-gray-100 rounded-lg p-0.5 w-max mx-auto border border-gray-200 shadow-inner">
-                                            <button onclick="App.updateRow('suppliers', ${index}, 'pagado', 'si')" class="px-2.5 py-1 rounded-md text-[10px] font-bold transition-all ${row.pagado === 'si' ? 'bg-green-50 text-white shadow-sm' : 'text-gray-400 hover:text-gray-600'}">SÍ</button>
-                                            <button onclick="App.updateRow('suppliers', ${index}, 'pagado', 'no')" class="px-2.5 py-1 rounded-md text-[10px] font-bold transition-all ${row.pagado === 'no' ? 'bg-red-500 text-white shadow-sm' : 'text-gray-400 hover:text-gray-600'}">NO</button>
-                                        </div>
-                                    </td>
-                                    <td class="p-2">
-                                        <div class="flex gap-1 justify-center">
-                                            ${['cop', 'usdt', 'mxn'].map((currency) => `
-                                                <button onclick="App.updateRow('suppliers', ${index}, 'metodo', '${currency}')" class="px-1.5 py-1 rounded-md text-[9px] font-black uppercase transition-all border ${row.metodo === currency ? 'bg-gray-900 text-white border-gray-900 shadow-sm' : 'bg-white text-gray-400 border-gray-200 hover:border-gray-300'}">${currency}</button>
-                                            `).join('')}
-                                        </div>
-                                    </td>
-                                    <td class="p-2 text-center w-8">
-                                        <button onclick="App.removeRow('suppliers', ${index})" class="text-gray-300 hover:text-red-500 hover:bg-red-50 p-1.5 rounded-lg transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                                    </td>
-                                </tr>
-                                `).join('')}
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="bg-gray-50 border-t border-gray-100 p-3 px-4 flex justify-between items-center flex-wrap gap-2">
-                        <button onclick="App.addRow('suppliers')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-gray-600 bg-white border border-gray-200 shadow-sm hover:bg-gray-50 transition-colors w-full sm:w-auto justify-center">
-                            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Añadir Fila
-                        </button>
-                        <button onclick="App.handleSaveAndCalculate()" class="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-sm w-full sm:w-auto justify-center ${state.saveStatus === 'saving' ? 'bg-gray-200 text-gray-500' : state.saveStatus === 'saved' ? 'bg-green-500 text-white' : 'bg-red-600 text-white hover:bg-red-700 hover:shadow-md'}">
-                            ${state.saveStatus === 'saving' ? 'Guardando...' : state.saveStatus === 'saved' ? '<i data-lucide="check-circle" class="w-4 h-4"></i> ¡Guardado!' : '<i data-lucide="save" class="w-4 h-4"></i> Calcular y Guardar'}
-                        </button>
-                    </div>
-                </div>
             </div>`;
         }
 
@@ -2558,7 +2479,8 @@
             const reinvested = state.salesData.profitReinvested || 0;
             const capitalDisponible = parseFloat(state.salesData.initialInvestment) - historyCostoTotal;
             const gananciaNeta = historyVentaCobrada - historyCostoCobrado - reinvested;
-            const capitalTotalAcumulado = capitalDisponible + historyVentaCobrada - reinvested;
+            
+            const proveedorDebt = App.getGlobalDebt('proveedor');
 
             const sortedProducts = [...state.salesData.products].sort((a,b) => a.name.localeCompare(b.name));
 
@@ -2585,9 +2507,16 @@
                          <span class="text-3xl sm:text-4xl font-black text-white">$${App.formatCurrency(capitalDisponible)}</span>
                     </div>
                     
-                    <div class="bg-indigo-50 rounded-2xl shadow-sm border border-indigo-200 p-4 sm:p-5 flex flex-col justify-center">
-                         <span class="text-[10px] font-black uppercase tracking-widest text-indigo-700 mb-2 flex items-center gap-1"><i data-lucide="layers" class="w-3 h-3"></i> Capital Acumulado</span>
-                         <span class="text-3xl sm:text-4xl font-black text-indigo-600">$${App.formatCurrency(capitalTotalAcumulado)}</span>
+                    <div class="bg-orange-50 rounded-2xl shadow-sm border border-orange-200 p-4 sm:p-5 flex flex-col justify-center gap-2">
+                        <div class="flex justify-between items-start">
+                            <span class="text-[10px] font-black uppercase tracking-widest text-orange-700 flex items-center gap-1"><i data-lucide="building-2" class="w-3 h-3"></i> Deuda Proveedores</span>
+                            <button onclick="App.openEntityModal('proveedor')" class="text-[9px] bg-orange-100 text-orange-700 px-1.5 py-1 rounded font-bold hover:bg-orange-200 transition-colors">+ Nuevo</button>
+                        </div>
+                        <span class="text-3xl sm:text-4xl font-black text-orange-600">$${App.formatCurrency(proveedorDebt.totalConvertido)}</span>
+                        <select onchange="state.salesData.defaultSupplierId = this.value; render();" class="w-full bg-white border border-orange-200 rounded-lg p-1.5 text-[10px] outline-none focus:border-orange-400 font-bold text-gray-700 mt-1 shadow-sm">
+                            <option value="">No sumar deuda a nadie</option>
+                            ${state.suppliers.map(s => `<option value="${s.id}" ${state.salesData.defaultSupplierId == s.id ? 'selected' : ''}>Sumar a: ${s.name}</option>`).join('')}
+                        </select>
                     </div>
 
                     <div class="bg-green-50 rounded-2xl shadow-sm border border-green-200 p-4 sm:p-5 flex flex-col justify-center">
@@ -2626,8 +2555,8 @@
                                     <div class="w-full sm:w-auto">
                                         <h4 class="text-sm font-black text-gray-900">${p.name}</h4>
                                         <div class="flex gap-3 text-[10px] font-bold mt-1">
-                                            <span class="text-gray-500">Costo: <span class="text-red-500">$${p.cost}</span></span>
-                                            <span class="text-gray-500">Venta: <span class="text-green-600">$${p.price}</span></span>
+                                            <div class="flex items-center gap-1 text-gray-500">Costo: <input type="number" value="${p.cost}" onchange="App.updateSalesProduct(${p.id}, 'cost', this.value)" class="w-16 bg-gray-50 border border-gray-200 rounded px-1 py-0.5 text-red-500 outline-none focus:border-red-400 text-right" step="0.01"/></div>
+                                            <div class="flex items-center gap-1 text-gray-500">Venta: <input type="number" value="${p.price}" onchange="App.updateSalesProduct(${p.id}, 'price', this.value)" class="w-16 bg-gray-50 border border-gray-200 rounded px-1 py-0.5 text-green-600 outline-none focus:border-green-400 text-right" step="0.01"/></div>
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2 w-full sm:w-auto opacity-100 sm:opacity-0 group-hover:opacity-100 transition-opacity mt-2 sm:mt-0">
