@@ -440,6 +440,13 @@
             App.copyTextToClipboard(`User: ${user}\nPass: ${pass}`, 'Login completo');
         };
 
+        App.rentTool = (id) => {
+            const tool = state.toolRentState.tools.find(t => t.id === id);
+            if (!tool) return;
+            const rentText = `Renta DFT 48 Horas\n\nUser: ${tool.username}\nPass: ${tool.password}\n\nYettaservices.`;
+            App.copyTextToClipboard(rentText, 'Datos de renta');
+        };
+
         App.copyTextToClipboard = (text, label) => {
             const textarea = document.createElement('textarea');
             textarea.value = text;
@@ -511,6 +518,17 @@
             const password = e.target.toolPassword.value.trim();
             const notes = e.target.toolNotes.value.trim();
             const defaultCycleHours = parseInt(e.target.defaultCycleHours.value, 10) || 48;
+
+            const isDuplicate = state.toolRentState.tools.some(t =>
+                t.id !== id && (
+                    (t.name.toLowerCase() === name.toLowerCase() && t.username.toLowerCase() === username.toLowerCase()) ||
+                    (orderId !== '' && t.orderId && t.orderId.toLowerCase() === orderId.toLowerCase())
+                )
+            );
+            if (isDuplicate) {
+                App.showToast('Esta herramienta ya existe en el panel', 'warn');
+                return;
+            }
             
             let unlockTs = Date.now();
             const timeStr = e.target.remTimeString ? e.target.remTimeString.value.trim() : '';
@@ -2942,7 +2960,10 @@
                                             </button>
                                         </div>
                                         <div class="flex items-center justify-between text-xs pt-1">
-                                            <button onclick="App.copyAllCreds('${tool.username}', '${tool.password}')" class="text-gray-500 hover:text-gray-900 font-bold transition flex items-center gap-1 text-[11px]">Copiar todo</button>
+                                            <div class="flex items-center gap-2">
+                                                <button onclick="App.copyAllCreds('${tool.username}', '${tool.password}')" class="text-gray-500 hover:text-gray-900 font-bold transition flex items-center gap-1 text-[11px]">Copiar todo</button>
+                                                <button onclick="App.rentTool('${tool.id}')" class="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 font-bold px-2.5 py-1 rounded-lg transition flex items-center gap-1 text-[11px]">Rentar</button>
+                                            </div>
                                             <div class="flex items-center gap-1">
                                                 <button onclick="App.openToolRentModal('${tool.id}')" class="text-gray-400 hover:text-gray-800 p-1.5 hover:bg-gray-100 rounded-lg transition" title="Editar"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg></button>
                                                 <button onclick="App.promptDeleteToolRent('${tool.id}')" class="text-gray-400 hover:text-red-600 p-1.5 hover:bg-red-50 rounded-lg transition" title="Eliminar"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg></button>
