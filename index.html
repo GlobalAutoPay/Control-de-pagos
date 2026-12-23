@@ -286,6 +286,7 @@
                         state.vaultState = JSON.parse(JSON.stringify(defaultState.vaultState));
                     } else {
                         if (!Array.isArray(state.vaultState.entries)) state.vaultState.entries = [];
+                        state.vaultState.entries.sort((a, b) => (a.site || '').localeCompare(b.site || '', 'es', { sensitivity: 'base' }));
                         state.vaultState.searchQuery = state.vaultState.searchQuery || '';
                         if (state.vaultState.isMinimized === undefined) state.vaultState.isMinimized = false;
                         state.vaultState.revealedIds = [];
@@ -1492,7 +1493,9 @@
         App.rentVaultEntry = (id) => {
             const entry = state.vaultState.entries.find(e => e.id === id);
             if (!entry) return;
-            const rentText = `Renta DFT 48 Horas\n\nUser: ${entry.username}\nPass: ${entry.password}\n\nYettaservices.`;
+            const siteName = (entry.site || '').trim();
+            const rentTitle = siteName.toLowerCase().startsWith('renta') ? siteName : `Renta ${siteName}`;
+            const rentText = `${rentTitle}\n\nUser: ${entry.username}\nPass: ${entry.password}\n\nYettaservices.`;
             App.copyTextToClipboard(rentText, 'Datos de renta');
         };
 
@@ -1571,6 +1574,7 @@
                 });
                 App.showToast('Contraseña guardada');
             }
+            state.vaultState.entries.sort((a, b) => (a.site || '').localeCompare(b.site || '', 'es', { sensitivity: 'base' }));
             App.closeVaultModal();
         };
 
@@ -2550,7 +2554,7 @@
             const filteredVault = (vault.entries || []).filter(item =>
                 item.site.toLowerCase().includes(vaultQuery) ||
                 item.username.toLowerCase().includes(vaultQuery)
-            );
+            ).sort((a, b) => (a.site || '').localeCompare(b.site || '', 'es', { sensitivity: 'base' }));
 
             return `
             <div class="flex flex-col gap-4 h-full px-2 sm:px-0">
