@@ -6,6 +6,7 @@
     <title>Yetta Services Dashboard</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -137,6 +138,22 @@
 
             generatedPassword: '',
             passwordHistory: [],
+            vaultState: {
+                entries: [
+                    {
+                        id: 'demo-1',
+                        site: 'Correo Principal (Ejemplo)',
+                        username: 'usuario@correo.com',
+                        password: 'MiPasswordSegura!2026',
+                        updatedAt: new Date().toISOString()
+                    }
+                ],
+                searchQuery: '',
+                revealedIds: [],
+                quickEditIds: [],
+                modal: { show: false, editingId: null, showPass: false },
+                deleteModal: { show: false, entryId: null }
+            },
             keySearchQuery: '',
             keySearchResult: null,
             isSearchingKey: false,
@@ -264,6 +281,17 @@
                     if (!state.logGenState) state.logGenState = { brand: 'Xiaomi', logType: 'FRP', device: '', build: '', generatedLog: '' };
                     if (!state.connGenState) state.connGenState = { type: 'Xiaomi', ip: '', includeLink: false, generatedText: '' };
                     
+                    if (!state.vaultState) {
+                        state.vaultState = JSON.parse(JSON.stringify(defaultState.vaultState));
+                    } else {
+                        if (!Array.isArray(state.vaultState.entries)) state.vaultState.entries = [];
+                        state.vaultState.searchQuery = state.vaultState.searchQuery || '';
+                        state.vaultState.revealedIds = [];
+                        state.vaultState.quickEditIds = [];
+                        state.vaultState.modal = { show: false, editingId: null, showPass: false };
+                        state.vaultState.deleteModal = { show: false, entryId: null };
+                    }
+
                     if (!state.clientDebtModal) state.clientDebtModal = { show: false, clientId: null };
                     
                     state.activeTab = 'dashboard';
@@ -352,6 +380,8 @@
                     ${state.toolRentState.modal.show ? renderToolRentModal() : ''}
                     ${state.toolRentState.deleteModal.show ? renderToolRentDeleteModal() : ''}
                     ${state.toolRentState.quickEditModal.show ? renderToolRentQuickEditModal() : ''}
+                    ${state.vaultState.modal.show ? renderVaultModal() : ''}
+                    ${state.vaultState.deleteModal.show ? renderVaultDeleteModal() : ''}
                 `;
                 lucide.createIcons();
 
@@ -1357,9 +1387,197 @@
 
         App.copyPassword = () => {
             if(!state.generatedPassword) return;
-            navigator.clipboard.writeText(state.generatedPassword).then(() => {
-                render();
+            App.copyTextToClipboard(state.generatedPassword, 'Contraseña generada');
+        };
+
+        // Funciones de BóvedaClave (Gestor de Contraseñas)
+        App.escapeHtml = (text) => {
+            const div = document.createElement('div');
+            div.textContent = text || '';
+            return div.innerHTML;
+        };
+
+        App.formatVaultDate = (isoString) => {
+            if (!isoString) return '';
+            const date = new Date(isoString);
+            return date.toLocaleDateString('es-ES', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric'
             });
+        };
+
+        App.createVaultRandomPassword = () => {
+            const prefix = 'wymagic';
+            const letters = 'pzsxzmzk'.split('');
+            const array = new Uint32Array(letters.length);
+            window.crypto.getRandomValues(array);
+            for (let i = letters.length - 1; i > 0; i--) {
+                const j = array[i] % (i + 1);
+                [letters[i], letters[j]] = [letters[j], letters[i]];
+            }
+            return prefix + letters.join('');
+        };
+
+        App.setVaultSearch = (val) => {
+            state.vaultState.searchQuery = val;
+            render();
+        };
+
+        App.clearVaultSearch = () => {
+            state.vaultState.searchQuery = '';
+            render();
+        };
+
+        App.toggleVaultReveal = (id) => {
+            const idx = state.vaultState.revealedIds.indexOf(id);
+            if (idx > -1) state.vaultState.revealedIds.splice(idx, 1);
+            else state.vaultState.revealedIds.push(id);
+            render();
+        };
+
+        App.toggleVaultQuickEdit = (id) => {
+            const idx = state.vaultState.quickEditIds.indexOf(id);
+            if (idx > -1) {
+                state.vaultState.quickEditIds.splice(idx, 1);
+                render();
+            } else {
+                state.vaultState.quickEditIds.push(id);
+                render();
+                setTimeout(() => {
+                    const input = document.getElementById(`vault-quick-input-${id}`);
+                    if (input) {
+                        input.focus();
+                        input.select();
+                    }
+                }, 50);
+            }
+        };
+
+        App.saveVaultQuickPassword = (id) => {
+            const input = document.getElementById(`vault-quick-input-${id}`);
+            if (!input) return;
+            const newPassword = input.value.trim();
+            if (!newPassword) {
+                App.showToast('La contraseña no puede estar vacía', 'warn');
+                return;
+            }
+            const entry = state.vaultState.entries.find(e => e.id === id);
+            if (entry) {
+                entry.password = newPassword;
+                entry.updatedAt = new Date().toISOString();
+                state.vaultState.quickEditIds = state.vaultState.quickEditIds.filter(qId => qId !== id);
+                render();
+                App.showToast('¡Contraseña actualizada correctamente!');
+            }
+        };
+
+        App.fillVaultQuickRandom = (id) => {
+            const input = document.getElementById(`vault-quick-input-${id}`);
+            if (input) {
+                input.value = App.createVaultRandomPassword();
+                input.focus();
+            }
+        };
+
+        App.copyVaultCred = (id, type) => {
+            const entry = state.vaultState.entries.find(e => e.id === id);
+            if (!entry) return;
+            const textToCopy = type === 'user' ? entry.username : entry.password;
+            App.copyTextToClipboard(textToCopy, type === 'user' ? 'Usuario' : 'Contraseña');
+        };
+
+        App.openVaultAddModal = () => {
+            state.vaultState.modal = { show: true, editingId: null, showPass: false };
+            render();
+            setTimeout(() => {
+                const siteInput = document.getElementById('vault-site-input');
+                if (siteInput) siteInput.focus();
+            }, 50);
+        };
+
+        App.openVaultEditModal = (id) => {
+            state.vaultState.modal = { show: true, editingId: id, showPass: false };
+            render();
+        };
+
+        App.closeVaultModal = () => {
+            state.vaultState.modal = { show: false, editingId: null, showPass: false };
+            render();
+        };
+
+        App.toggleVaultModalPass = () => {
+            const input = document.getElementById('vault-pass-input');
+            const icon = document.getElementById('vault-modal-eye-icon');
+            if (!input) return;
+            if (input.type === 'password') {
+                input.type = 'text';
+                if (icon) icon.className = 'ph ph-eye-slash text-lg';
+            } else {
+                input.type = 'password';
+                if (icon) icon.className = 'ph ph-eye text-lg';
+            }
+        };
+
+        App.generateVaultModalPassword = () => {
+            const input = document.getElementById('vault-pass-input');
+            const icon = document.getElementById('vault-modal-eye-icon');
+            if (input) {
+                input.value = App.createVaultRandomPassword();
+                input.type = 'text';
+                if (icon) icon.className = 'ph ph-eye-slash text-lg';
+            }
+        };
+
+        App.saveVaultEntry = (e) => {
+            e.preventDefault();
+            const id = state.vaultState.modal.editingId;
+            const site = e.target.site.value.trim();
+            const username = e.target.username.value.trim();
+            const password = e.target.password.value;
+
+            if (!site || !username || !password) return;
+
+            if (id) {
+                const entry = state.vaultState.entries.find(item => item.id === id);
+                if (entry) {
+                    entry.site = site;
+                    entry.username = username;
+                    entry.password = password;
+                    entry.updatedAt = new Date().toISOString();
+                    App.showToast('Cuenta actualizada');
+                }
+            } else {
+                state.vaultState.entries.unshift({
+                    id: 'pwd-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+                    site,
+                    username,
+                    password,
+                    updatedAt: new Date().toISOString()
+                });
+                App.showToast('Contraseña guardada');
+            }
+            App.closeVaultModal();
+        };
+
+        App.openVaultDeleteModal = (id) => {
+            state.vaultState.deleteModal = { show: true, entryId: id };
+            render();
+        };
+
+        App.closeVaultDeleteModal = () => {
+            state.vaultState.deleteModal = { show: false, entryId: null };
+            render();
+        };
+
+        App.confirmVaultDelete = () => {
+            const id = state.vaultState.deleteModal.entryId;
+            if (!id) return;
+            state.vaultState.entries = state.vaultState.entries.filter(e => e.id !== id);
+            state.vaultState.revealedIds = state.vaultState.revealedIds.filter(rId => rId !== id);
+            state.vaultState.quickEditIds = state.vaultState.quickEditIds.filter(qId => qId !== id);
+            App.closeVaultDeleteModal();
+            App.showToast('Contraseña eliminada');
         };
 
         App.calculateLuhn = (imeiBase) => {
@@ -2312,47 +2530,177 @@
         }
 
         function renderTools() {
+            const vault = state.vaultState || { entries: [], searchQuery: '', revealedIds: [], quickEditIds: [] };
+            const vaultQuery = (vault.searchQuery || '').trim().toLowerCase();
+            const filteredVault = (vault.entries || []).filter(item =>
+                item.site.toLowerCase().includes(vaultQuery) ||
+                item.username.toLowerCase().includes(vaultQuery)
+            );
+
             return `
             <div class="flex flex-col gap-4 h-full px-2 sm:px-0">
                 <div class="flex items-center gap-3"><div class="w-10 h-10 rounded-xl bg-gray-900 text-white flex items-center justify-center shadow-sm"><i data-lucide="key" class="w-5 h-5"></i></div>
                 <div><h2 class="text-xl font-bold text-gray-900">Herramientas & Keys</h2></div></div>
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 flex-shrink-0">
-                    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4">
-                        <h3 class="font-bold text-gray-800 text-sm mb-4">Generador Contraseñas (15 Caracteres)</h3>
-                        <div class="bg-gray-50 rounded-xl p-6 text-center mb-4 min-h-[100px] flex flex-col items-center justify-center border border-gray-200 w-full overflow-hidden">
-                            <span class="text-[9px] text-gray-500 font-bold mb-2 uppercase tracking-widest">CONTRASEÑA GENERADA</span>
-                            <span class="text-xl sm:text-2xl font-mono text-gray-900 font-black truncate w-full">${state.generatedPassword || '---'}</span>
+                <div class="w-full flex-shrink-0">
+                    <!-- BóvedaClave + Generador sutil integrado -->
+                    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 sm:p-5 flex flex-col gap-3">
+                        <!-- Cabecera BóvedaClave -->
+                        <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shadow-indigo-200 shrink-0">
+                                    <i class="ph ph-shield-check text-xl"></i>
+                                </div>
+                                <div class="min-w-0">
+                                    <h3 class="text-sm font-bold text-slate-900 leading-tight flex items-center gap-2">
+                                        BóvedaClave
+                                        <span class="text-[10px] font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">${vault.entries.length}</span>
+                                    </h3>
+                                    <p class="text-[10px] text-slate-400 truncate">Gestor local y generador rápido</p>
+                                </div>
+                            </div>
+                            <button onclick="App.openVaultAddModal()" class="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-semibold px-3 py-2 rounded-xl text-xs shadow-sm transition-all shrink-0">
+                                <i class="ph ph-plus-circle text-sm"></i>
+                                <span>Nueva</span>
+                            </button>
                         </div>
-                        <div class="flex gap-2">
-                            <button onclick="App.generateRandomPassword()" class="flex-1 bg-gray-900 text-white text-xs font-bold py-3 rounded-xl hover:bg-gray-800">Generar Nueva (Única)</button>
-                            <button onclick="App.copyPassword()" class="w-12 bg-gray-100 text-gray-600 rounded-xl flex items-center justify-center hover:bg-gray-200"><i data-lucide="copy" class="w-4 h-4"></i></button>
+
+                        <!-- Generador sutil integrado -->
+                        <div class="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <i class="ph ph-magic-wand text-indigo-500 text-base shrink-0"></i>
+                                <div class="min-w-0">
+                                    <span class="block text-[9px] font-bold text-slate-400 uppercase tracking-wider leading-none">Generador (15 car.)</span>
+                                    <span class="block font-mono text-xs font-bold text-slate-800 truncate mt-0.5 select-all">${state.generatedPassword || '---'}</span>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button onclick="App.generateRandomPassword()" class="px-2.5 py-1.5 bg-gray-900 hover:bg-gray-800 text-white text-[10px] font-bold rounded-lg transition-colors">Generar</button>
+                                <button onclick="App.copyPassword()" title="Copiar generada" class="p-1.5 bg-white border border-slate-200 hover:border-indigo-300 text-slate-500 hover:text-indigo-600 rounded-lg transition-colors">
+                                    <i class="ph ph-copy text-sm"></i>
+                                </button>
+                            </div>
                         </div>
-                        <div class="mt-4 flex flex-wrap gap-2">
-                            ${state.passwordHistory.slice(0, 10).map(p => `<span class="text-[9px] bg-gray-100 text-gray-500 px-2 py-1 rounded-md font-mono">${p}</span>`).join('')}
-                            ${state.passwordHistory.length > 10 ? `<span class="text-[9px] text-gray-400 px-2 py-1">+${state.passwordHistory.length - 10} ocultas</span>` : ''}
+
+                        <!-- Buscador BóvedaClave -->
+                        <div class="relative">
+                            <i class="ph ph-magnifying-glass text-slate-400 text-base absolute left-3 top-1/2 -translate-y-1/2"></i>
+                            <input
+                                type="text"
+                                id="vault-search-input"
+                                value="${App.escapeHtml(vault.searchQuery || '')}"
+                                oninput="App.setVaultSearch(this.value)"
+                                placeholder="Buscar por sitio, app o usuario..."
+                                class="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all text-xs"
+                            >
+                            ${vaultQuery.length > 0 ? `
+                                <button onclick="App.clearVaultSearch()" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5" title="Limpiar búsqueda">
+                                    <i class="ph ph-x-circle text-base"></i>
+                                </button>
+                            ` : ''}
                         </div>
-                    </div>
-                    <div class="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex flex-col">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="font-bold text-gray-800 text-sm">Buscador de Keys</h3>
-                            <span class="text-[9px] font-bold bg-gray-100 text-gray-600 px-2 py-1 rounded-md">Total: ${state.keysStore.length}</span>
+
+                        <!-- Lista de Contraseñas -->
+                        <div class="flex-1 overflow-y-auto custom-scrollbar max-h-[420px] pr-1 ${filteredVault.length === 0 ? 'flex flex-col' : 'grid grid-cols-1 md:grid-cols-2 gap-3'}">
+                            ${filteredVault.length === 0 ? `
+                                <div class="flex flex-col items-center justify-center text-center py-8 px-4 bg-slate-50/70 border border-dashed border-slate-200 rounded-xl">
+                                    <div class="w-11 h-11 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mb-2">
+                                        <i class="ph ph-lock-key text-2xl"></i>
+                                    </div>
+                                    <h4 class="text-xs font-bold text-slate-700 mb-0.5">${vaultQuery.length > 0 ? 'Sin resultados' : 'No hay contraseñas guardadas'}</h4>
+                                    <p class="text-[11px] text-slate-400 max-w-xs">${vaultQuery.length > 0 ? `No hay coincidencias para "${App.escapeHtml(vault.searchQuery)}".` : 'Agrega tus cuentas para tenerlas siempre a mano.'}</p>
+                                </div>
+                            ` : filteredVault.map(item => {
+                                const isRevealed = vault.revealedIds.includes(item.id);
+                                const isQuickEditing = vault.quickEditIds.includes(item.id);
+                                const safeSite = App.escapeHtml(item.site);
+                                const safeUser = App.escapeHtml(item.username);
+                                const safePass = App.escapeHtml(item.password);
+                                const maskedPass = '•'.repeat(Math.min(Math.max((item.password || '').length, 8), 16));
+                                const initial = (item.site || '').trim().charAt(0).toUpperCase() || '🔐';
+
+                                return `
+                                <article class="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm hover:shadow transition-shadow flex flex-col gap-2.5">
+                                    <div class="flex items-start justify-between gap-2">
+                                        <div class="flex items-center gap-2.5 min-w-0">
+                                            <div class="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 font-bold text-sm flex items-center justify-center shrink-0">
+                                                ${App.escapeHtml(initial)}
+                                            </div>
+                                            <div class="min-w-0">
+                                                <h4 class="font-semibold text-xs text-slate-900 truncate">${safeSite}</h4>
+                                                <p class="text-[10px] text-slate-400">Actualizado: ${App.formatVaultDate(item.updatedAt)}</p>
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center gap-0.5 shrink-0">
+                                            <button onclick="App.openVaultEditModal('${item.id}')" title="Editar todo" class="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors">
+                                                <i class="ph ph-pencil-simple text-sm"></i>
+                                            </button>
+                                            <button onclick="App.openVaultDeleteModal('${item.id}')" title="Eliminar" class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
+                                                <i class="ph ph-trash text-sm"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div class="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                        <div class="min-w-0">
+                                            <span class="block text-[9px] font-semibold text-slate-400 uppercase tracking-wider">Usuario</span>
+                                            <span class="block text-xs text-slate-800 truncate">${safeUser}</span>
+                                        </div>
+                                        <button onclick="App.copyVaultCred('${item.id}', 'user')" class="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 hover:border-indigo-300 hover:text-indigo-600 rounded-md text-[10px] font-semibold text-slate-600 shadow-sm active:scale-95 transition-all shrink-0">
+                                            <i class="ph ph-copy text-xs"></i>
+                                            <span>Copiar</span>
+                                        </button>
+                                    </div>
+
+                                    ${isQuickEditing ? `
+                                        <div class="bg-indigo-50/70 border border-indigo-200 rounded-lg p-2.5 space-y-2">
+                                            <div class="flex items-center justify-between">
+                                                <span class="text-[10px] font-semibold text-indigo-800 flex items-center gap-1">
+                                                    <i class="ph ph-lightning"></i> Actualización rápida
+                                                </span>
+                                                <button type="button" onclick="App.fillVaultQuickRandom('${item.id}')" class="text-[10px] font-semibold text-indigo-600 hover:underline">
+                                                    Generar segura
+                                                </button>
+                                            </div>
+                                            <input
+                                                type="text"
+                                                id="vault-quick-input-${item.id}"
+                                                value="${safePass}"
+                                                onkeydown="if(event.key==='Enter') App.saveVaultQuickPassword('${item.id}')"
+                                                class="w-full px-2.5 py-1.5 bg-white border border-indigo-300 rounded-md text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                                placeholder="Escribe la nueva contraseña..."
+                                            >
+                                            <div class="flex items-center justify-end gap-1.5">
+                                                <button type="button" onclick="App.toggleVaultQuickEdit('${item.id}')" class="px-2.5 py-1 text-[10px] font-medium text-slate-600 hover:bg-white rounded-md transition-colors">
+                                                    Cancelar
+                                                </button>
+                                                <button type="button" onclick="App.saveVaultQuickPassword('${item.id}')" class="px-3 py-1 text-[10px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md shadow-sm transition-colors">
+                                                    Guardar clave
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ` : `
+                                        <div class="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                            <div class="min-w-0">
+                                                <span class="block text-[9px] font-semibold text-slate-400 uppercase tracking-wider">Contraseña</span>
+                                                <span class="block text-xs text-slate-800 font-mono truncate">${isRevealed ? safePass : maskedPass}</span>
+                                            </div>
+                                            <div class="flex items-center gap-1 shrink-0">
+                                                <button onclick="App.toggleVaultReveal('${item.id}')" title="${isRevealed ? 'Ocultar' : 'Mostrar'}" class="p-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-md text-slate-500 hover:text-slate-700 shadow-sm transition-all">
+                                                    <i class="ph ${isRevealed ? 'ph-eye-slash' : 'ph-eye'} text-xs"></i>
+                                                </button>
+                                                <button onclick="App.toggleVaultQuickEdit('${item.id}')" title="Actualizar contraseña rápido" class="p-1.5 bg-white border border-slate-200 hover:border-amber-300 rounded-md text-amber-600 hover:bg-amber-50 shadow-sm transition-all">
+                                                    <i class="ph ph-arrows-clockwise text-xs"></i>
+                                                </button>
+                                                <button onclick="App.copyVaultCred('${item.id}', 'pass')" class="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-[10px] font-semibold shadow-sm active:scale-95 transition-all">
+                                                    <i class="ph ph-copy text-xs"></i>
+                                                    <span>Copiar</span>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    `}
+                                </article>`;
+                            }).join('')}
                         </div>
-                        <div class="flex gap-2 mb-4">
-                            <input id="key-search-input" type="text" value="${state.keySearchQuery}" oninput="App.setKeySearchQuery(this.value)" placeholder="INGRESAR SN..." class="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-gray-400 font-mono uppercase w-full"/>
-                            <button onclick="App.searchKey()" class="bg-gray-900 text-white px-3 sm:px-4 rounded-xl text-xs font-bold hover:bg-gray-800 flex items-center gap-1"><i data-lucide="search" class="w-3 h-3"></i> <span class="hidden sm:inline">Buscar</span></button>
-                        </div>
-                        <div class="flex-1 bg-gray-50 rounded-xl p-4 flex flex-col items-center justify-center border border-gray-200 text-center min-h-[150px] overflow-hidden">
-                            ${state.isSearchingKey ? `<i data-lucide="loader" class="w-6 h-6 text-gray-400 animate-spin mb-2"></i><p class="text-[10px] text-gray-500 font-bold uppercase">Desencriptando base de datos...</p>` : 
-                              state.keySearchResult ? `<span class="text-[9px] text-gray-400 font-bold mb-1 uppercase tracking-widest">KEY CORRESPONDIENTE</span><span class="text-lg sm:text-xl font-mono font-black text-gray-900 truncate w-full ${state.keySearchResult==='NO ENCONTRADO'?'text-red-500':''}">${state.keySearchResult}</span>` : 
-                              `<i data-lucide="shield-check" class="w-8 h-8 text-gray-300 mb-2"></i><p class="text-[10px] text-gray-400 font-medium">Ingrese un SN para buscar su Key segura.</p>`}
-                        </div>
-                        <form onsubmit="App.addKey(event)" class="mt-4 flex flex-col sm:flex-row gap-2 pt-4 border-t border-gray-100">
-                             <input type="text" name="sn" required placeholder="Nuevo SN..." class="w-full sm:w-1/2 border border-gray-200 rounded-lg px-2 py-2 sm:py-1.5 text-[10px] font-mono outline-none uppercase"/>
-                             <div class="flex gap-2 w-full">
-                                <input type="text" name="key" required placeholder="Nueva Key..." class="flex-1 border border-gray-200 rounded-lg px-2 py-2 sm:py-1.5 text-[10px] font-mono outline-none uppercase"/>
-                                <button type="submit" class="bg-gray-100 text-gray-600 px-3 rounded-lg hover:bg-gray-200 py-2 sm:py-0"><i data-lucide="plus" class="w-3.5 h-3.5"></i></button>
-                             </div>
-                        </form>
                     </div>
                 </div>
 
@@ -3090,6 +3438,91 @@
                         <button type="submit" class="flex-1 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-md shadow-red-600/20">Guardar</button>
                     </div>
                 </form>
+            </div>`;
+        }
+
+        function renderVaultModal() {
+            const m = state.vaultState.modal;
+            const isEditing = !!m.editingId;
+            const entry = isEditing ? state.vaultState.entries.find(e => e.id === m.editingId) : null;
+
+            return `
+            <div class="fixed inset-0 z-[70] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden transform transition-all">
+                    <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                        <h2 class="text-base font-bold text-slate-900">${isEditing ? 'Editar Cuenta' : 'Nueva Contraseña'}</h2>
+                        <button onclick="App.closeVaultModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors">
+                            <i class="ph ph-x text-xl"></i>
+                        </button>
+                    </div>
+
+                    <form onsubmit="App.saveVaultEntry(event)" class="p-6 space-y-4">
+                        <div>
+                            <label for="vault-site-input" class="block text-xs font-semibold text-slate-700 mb-1.5">Sitio Web o Aplicación *</label>
+                            <div class="relative">
+                                <i class="ph ph-globe text-slate-400 text-lg absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                                <input type="text" id="vault-site-input" name="site" value="${entry ? App.escapeHtml(entry.site) : ''}" required placeholder="Ej: Gmail, Instagram, Banco..." class="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="vault-user-input" class="block text-xs font-semibold text-slate-700 mb-1.5">Usuario o Correo *</label>
+                            <div class="relative">
+                                <i class="ph ph-user text-slate-400 text-lg absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                                <input type="text" id="vault-user-input" name="username" value="${entry ? App.escapeHtml(entry.username) : ''}" required placeholder="Ej: tu@correo.com" class="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm">
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                                <label for="vault-pass-input" class="block text-xs font-semibold text-slate-700">Contraseña *</label>
+                                <button type="button" onclick="App.generateVaultModalPassword()" class="text-xs font-medium text-indigo-600 hover:text-indigo-800 flex items-center gap-1">
+                                    <i class="ph ph-magic-wand"></i> Generar segura
+                                </button>
+                            </div>
+                            <div class="relative">
+                                <i class="ph ph-key text-slate-400 text-lg absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                                <input type="password" id="vault-pass-input" name="password" value="${entry ? App.escapeHtml(entry.password) : ''}" required placeholder="••••••••" class="w-full pl-10 pr-10 py-2.5 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-mono">
+                                <button type="button" onclick="App.toggleVaultModalPass()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1">
+                                    <i id="vault-modal-eye-icon" class="ph ph-eye text-lg"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="pt-3 flex items-center justify-end gap-3">
+                            <button type="button" onclick="App.closeVaultModal()" class="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+                                Cancelar
+                            </button>
+                            <button type="submit" class="px-5 py-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-sm transition-all">
+                                Guardar
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>`;
+        }
+
+        function renderVaultDeleteModal() {
+            const entry = state.vaultState.entries.find(e => e.id === state.vaultState.deleteModal.entryId);
+            if (!entry) return '';
+
+            return `
+            <div class="fixed inset-0 z-[70] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+                <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 text-center">
+                    <div class="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">
+                        <i class="ph ph-trash text-2xl"></i>
+                    </div>
+                    <h3 class="text-base font-bold text-slate-900 mb-1">¿Eliminar contraseña?</h3>
+                    <p class="text-xs text-slate-500 mb-6">Esta acción no se puede deshacer. Se borrarán los datos de <strong class="text-slate-800">${App.escapeHtml(entry.site)}</strong>.</p>
+                    <div class="flex items-center justify-center gap-3">
+                        <button onclick="App.closeVaultDeleteModal()" class="flex-1 px-4 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors">
+                            Cancelar
+                        </button>
+                        <button onclick="App.confirmVaultDelete()" class="flex-1 px-4 py-2.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow-sm transition-colors">
+                            Sí, eliminar
+                        </button>
+                    </div>
+                </div>
             </div>`;
         }
 
